@@ -30,8 +30,12 @@ These rules are mandatory. Add each new requirement the user gives to this list.
    the icon as a shape with the painter. Plain text must always explain itself.
 7. **Big files must not freeze the app.** A file bigger than 2 MB opens read
    only, with the start of the file shown, so a huge file never blocks typing.
-   Highlighting stops at 1.5 MB. Never read a big file into memory when only a
-   preview is needed.
+      Highlighting stops at 1.5 MB. Never read a big file into memory when only
+   a preview is needed.
+8. **Rebuild the Windows version after every feature.** Run
+   `cargo build --release` when a feature is finished, before the commit. The
+   Windows program is `target\release\pencil.exe`.
+
 
 ## Feature list
 
@@ -70,8 +74,12 @@ These rules are mandatory. Add each new requirement the user gives to this list.
 ```sh
 cargo build
 cargo test
+cargo build --release
 cargo run
 ```
+
+Run the release build after each feature. It must finish with no warnings and
+no errors.
 
 ## Frames for checking the UI
 
