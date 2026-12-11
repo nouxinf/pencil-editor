@@ -89,6 +89,12 @@ impl<'de> Deserialize<'de> for Shortcut {
     }
 }
 
+/// Smallest and largest saved panel sizes, so a bad file cannot break the layout.
+const MIN_FILE_WIDTH: f32 = 120.0;
+const MAX_FILE_WIDTH: f32 = 900.0;
+const MIN_TERMINAL_HEIGHT: f32 = 60.0;
+const MAX_TERMINAL_HEIGHT: f32 = 1200.0;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -97,6 +103,10 @@ pub struct Config {
     pub last_root: Option<PathBuf>,
     #[serde(default = "default_font_size")]
     pub font_size: f32,
+    #[serde(default = "default_file_width")]
+    pub file_width: f32,
+    #[serde(default = "default_terminal_height")]
+    pub terminal_height: f32,
     #[serde(default = "yes")]
     pub show_files: bool,
     #[serde(default = "yes")]
@@ -105,6 +115,14 @@ pub struct Config {
 
 fn default_font_size() -> f32 {
     13.0
+}
+
+fn default_file_width() -> f32 {
+    190.0
+}
+
+fn default_terminal_height() -> f32 {
+    190.0
 }
 
 fn yes() -> bool {
@@ -117,6 +135,8 @@ impl Default for Config {
             binds: Vec::new(),
             last_root: None,
             font_size: default_font_size(),
+            file_width: default_file_width(),
+            terminal_height: default_terminal_height(),
             show_files: true,
             show_terminal: true,
         }
@@ -159,7 +179,31 @@ impl Config {
             .unwrap_or_default();
         config.binds = merge_binds(std::mem::take(&mut config.binds));
         config.font_size = config.font_size.clamp(8.0, 32.0);
+        config.file_width = config.file_width.clamp(MIN_FILE_WIDTH, MAX_FILE_WIDTH);
+        config.terminal_height = config
+            .terminal_height
+            .clamp(MIN_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT);
         config
+    }
+
+    /// Store the width the user dragged the file panel to. True when it changed.
+    pub fn set_file_width(&mut self, width: f32) -> bool {
+        let width = width.clamp(MIN_FILE_WIDTH, MAX_FILE_WIDTH);
+        if (width - self.file_width).abs() < 0.5 {
+            return false;
+        }
+        self.file_width = width;
+        true
+    }
+
+    /// Store the height the user dragged the terminal to. True when it changed.
+    pub fn set_terminal_height(&mut self, height: f32) -> bool {
+        let height = height.clamp(MIN_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT);
+        if (height - self.terminal_height).abs() < 0.5 {
+            return false;
+        }
+        self.terminal_height = height;
+        true
     }
 
     pub fn save(&self) {

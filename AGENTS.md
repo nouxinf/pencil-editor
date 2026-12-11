@@ -39,6 +39,9 @@ These rules are mandatory. Add each new requirement the user gives to this list.
    program. Pass `--release` to every cargo command that builds or starts
    Pencil. A debug build prints a short note and exits, so a debug program can
    never be the one that runs.
+10. **Keep the panel sizes.** Save the width of the file panel and the height of
+    the terminal when the user drags an edge. Start the next run with those
+    sizes, so a layout the user chose stays.
 
 
 ## Feature list
@@ -56,6 +59,8 @@ These rules are mandatory. Add each new requirement the user gives to this list.
 - Big files: anything above 2 MB opens read only with a preview of the start.
 - Adjustable keybinds. Any command can be bound to any key combination, and
   bindings are saved between runs.
+- Panel sizes. The file panel width and the terminal height are saved when the
+  user drags an edge, and used again on the next start.
 
 ## Layout
 

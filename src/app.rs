@@ -34,8 +34,7 @@ pub struct Pencil {
     rect_log: Option<RectLog>,
     /// Rect of the terminal panel in the last frame.
     terminal_rect: egui::Rect,
-    /// Rect of the file panel in the last frame. Read by the layout test.
-    #[cfg(test)]
+    /// Rect of the file panel in the last frame.
     files_rect: egui::Rect,
 }
 
@@ -47,9 +46,14 @@ impl Pencil {
     /// Build the app from a plain egui context, so a test can drive it without
     /// a window. `new` calls this, and so does the layout test.
     fn build(ctx: &egui::Context, path: Option<PathBuf>) -> Self {
+        Self::build_cfg(ctx, path, Config::load())
+    }
+
+    /// Build with a given settings set. A test uses this to start the app again
+    /// with the sizes it just saved.
+    fn build_cfg(ctx: &egui::Context, path: Option<PathBuf>, cfg: Config) -> Self {
         ctx.set_visuals(egui::Visuals::dark());
 
-        let cfg = Config::load();
         let binds = cfg.binds.clone();
         let hl = Highlighter::new(ctx, cfg.font_size);
 
@@ -88,7 +92,6 @@ impl Pencil {
             capture: Capture::from_env(),
             rect_log: RectLog::from_env(),
             terminal_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
             files_rect: egui::Rect::NOTHING,
         };
         if let Some(path) = start_file {
@@ -364,7 +367,7 @@ impl Pencil {
 
         let panel = egui::Panel::left("files")
             .resizable(true)
-            .default_size(190.0)
+            .default_size(self.cfg.file_width)
             .min_size(120.0)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -383,12 +386,7 @@ impl Pencil {
                 });
                 picked = self.files.show(ui, selection.as_deref());
             });
-        #[cfg(test)]
-        {
-            self.files_rect = panel.response.rect;
-        }
-        #[cfg(not(test))]
-        let _ = panel;
+        self.files_rect = panel.response.rect;
 
         if refresh {
             self.pending.push((Cmd::RefreshTree, false));
@@ -409,7 +407,7 @@ impl Pencil {
         let mut commands = Vec::new();
         let panel = egui::Panel::bottom("terminal")
             .resizable(true)
-            .default_size(190.0)
+            .default_size(self.cfg.terminal_height)
             .min_size(60.0)
             .show(ui, |ui| {
                 commands = self.term.show(ui, font_size);
@@ -417,6 +415,25 @@ impl Pencil {
         self.terminal_rect = panel.response.rect;
         for cmd in commands {
             self.pending.push((cmd, false));
+        }
+    }
+
+    /// Save the panel sizes the user dragged to, so the next run starts with
+    /// them. It runs when the mouse is let go, so a drag writes the file once.
+    fn save_panel_sizes(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|input| input.pointer.any_released()) {
+            return;
+        }
+        let mut changed = false;
+        if self.cfg.show_files {
+            changed = self.cfg.set_file_width(self.files_rect.width());
+        }
+        if self.cfg.show_terminal {
+            changed |= self.cfg.set_terminal_height(self.terminal_rect.height());
+        }
+        // A test must never write the user's settings file.
+        if changed && !cfg!(test) {
+            self.cfg.save();
         }
     }
 
@@ -497,6 +514,7 @@ impl Pencil {
             self.show_files(ui);
         }
         self.show_editor(ui);
+        self.save_panel_sizes(&ctx);
         if let Some(log) = &mut self.rect_log {
             log.note(&ctx, self.terminal_rect);
         }
@@ -590,6 +608,37 @@ mod tests {
         heights
             .iter()
             .all(|height| (height - heights[0]).abs() < 0.01)
+    }
+
+    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        }
+    }
+
+    /// Press on a panel edge, drag it by `dx`/`dy`, then let go.
+    fn drag(ctx: &egui::Context, app: &mut Pencil, at: egui::Pos2, dx: f32, dy: f32) {
+        frame(ctx, app, vec![egui::Event::PointerMoved(at)]);
+        frame(ctx, app, vec![button(at, true)]);
+        for step in 1..=8 {
+            let part = step as f32 / 8.0;
+            frame(
+                ctx,
+                app,
+                vec![egui::Event::PointerMoved(egui::pos2(
+                    at.x + dx * part,
+                    at.y + dy * part,
+                ))],
+            );
+        }
+        frame(
+            ctx,
+            app,
+            vec![button(egui::pos2(at.x + dx, at.y + dy), false)],
+        );
     }
 
     /// Move the pointer over the whole window for 130 frames. The terminal must
@@ -713,5 +762,54 @@ mod tests {
 
         assert!(same_edge(&heights), "output changed the panel height: {heights:?}");
         assert!((heights[0] - start.height()).abs() < 0.01);
+    }
+
+    /// A size the user drags to must come back after a restart. A new egui
+    /// context has no panel memory, the same as a new run of the app.
+    #[test]
+    fn panel_sizes_survive_a_restart() {
+        let (ctx, mut app) = app();
+        let (terminal, files) = frame(&ctx, &mut app, vec![]);
+
+        drag(&ctx, &mut app, egui::pos2(600.0, terminal.top()), 0.0, -80.0);
+        drag(&ctx, &mut app, egui::pos2(files.right(), 400.0), 60.0, 0.0);
+
+        let saved_height = app.cfg.terminal_height;
+        let saved_width = app.cfg.file_width;
+
+        let ctx = egui::Context::default();
+        let mut restarted = Pencil::build_cfg(
+            &ctx,
+            Some(PathBuf::from("src/app.rs")),
+            app.cfg.clone(),
+        );
+        let (terminal, files) = frame(&ctx, &mut restarted, vec![]);
+
+        println!(
+            "saved terminal {} and file panel {}, restart gave {} and {}",
+            saved_height,
+            saved_width,
+            terminal.height(),
+            files.width()
+        );
+
+        assert!(
+            saved_height > 250.0,
+            "the drag did not save a taller terminal: {saved_height}"
+        );
+        assert!(
+            saved_width > 230.0,
+            "the drag did not save a wider file panel: {saved_width}"
+        );
+        assert!(
+            (terminal.height() - saved_height).abs() < 1.0,
+            "the terminal came back at {} instead of {saved_height}",
+            terminal.height()
+        );
+        assert!(
+            (files.width() - saved_width).abs() < 1.0,
+            "the file panel came back at {} instead of {saved_width}",
+            files.width()
+        );
     }
 }
