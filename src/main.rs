@@ -19,6 +19,7 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_maximized(true)
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([480.0, 320.0])
             .with_title("Pencil"),
