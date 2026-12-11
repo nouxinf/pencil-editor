@@ -7,7 +7,10 @@ use std::{
 
 use eframe::egui::{self, Align2, FontId, Pos2, Sense, Vec2};
 
-use crate::highlight::Highlighter;
+use crate::{
+    highlight::Highlighter,
+    preview::{self, Preview},
+};
 
 pub struct Doc {
     pub path: PathBuf,
@@ -16,17 +19,33 @@ pub struct Doc {
     pub dirty: bool,
     /// Set for files that are not text: the file size in bytes.
     pub binary: Option<u64>,
+    /// Set for image files.
+    pub preview: Option<Preview>,
     pub cache: Option<(u64, Arc<egui::Galley>)>,
     line_ending: &'static str,
 }
 
 impl Doc {
-    pub fn open(path: &Path) -> std::io::Result<Self> {
-        let bytes = std::fs::read(path)?;
+    pub fn open(ctx: &egui::Context, path: &Path) -> std::io::Result<Self> {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| path.display().to_string());
+
+        if preview::is_image(path) {
+            return Ok(Self {
+                path: path.to_path_buf(),
+                name,
+                text: String::new(),
+                dirty: false,
+                binary: None,
+                preview: Some(preview::load(ctx, path)),
+                cache: None,
+                line_ending: "\n",
+            });
+        }
+
+        let bytes = std::fs::read(path)?;
 
         let mut line_ending = "\n";
         let mut text = String::new();
@@ -46,6 +65,7 @@ impl Doc {
             text,
             dirty: false,
             binary,
+            preview: None,
             cache: None,
             line_ending,
         })
@@ -60,11 +80,6 @@ impl Doc {
         std::fs::write(path, text)
     }
 
-    pub fn save(&mut self) -> std::io::Result<()> {
-        self.write_to(&self.path.clone())?;
-        self.dirty = false;
-        Ok(())
-    }
 }
 
 fn is_binary(bytes: &[u8]) -> bool {
@@ -73,6 +88,10 @@ fn is_binary(bytes: &[u8]) -> bool {
 }
 
 pub fn show(ui: &mut egui::Ui, doc: &mut Doc, hl: &Highlighter) {
+    if let Some(preview) = &doc.preview {
+        preview::show(ui, preview);
+        return;
+    }
     if let Some(size) = doc.binary {
         ui.centered_and_justified(|ui| {
             ui.weak(format!("Binary file, {} bytes", size));

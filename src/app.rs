@@ -65,7 +65,7 @@ impl Pencil {
             term,
         };
         if let Some(path) = start_file {
-            app.open_doc(path);
+            app.open_doc(&cc.egui_ctx, path);
         }
         app
     }
@@ -124,7 +124,7 @@ impl Pencil {
 
     fn run(&mut self, cmd: Cmd, from_key: bool, ctx: &egui::Context) {
         match cmd {
-            Cmd::OpenFile => self.open_file_dialog(),
+            Cmd::OpenFile => self.open_file_dialog(ctx),
             Cmd::OpenFolder => self.open_folder_dialog(ctx),
             Cmd::Save => self.save(false),
             Cmd::SaveAs => self.save(true),
@@ -159,13 +159,13 @@ impl Pencil {
         }
     }
 
-    fn open_file_dialog(&mut self) {
+    fn open_file_dialog(&mut self, ctx: &egui::Context) {
         let mut dialog = rfd::FileDialog::new();
         if let Some(root) = self.files.root() {
             dialog = dialog.set_directory(root);
         }
         if let Some(path) = dialog.pick_file() {
-            self.open_doc(path);
+            self.open_doc(ctx, path);
         }
     }
 
@@ -182,12 +182,12 @@ impl Pencil {
         self.cfg.save();
     }
 
-    fn open_doc(&mut self, path: PathBuf) {
+    fn open_doc(&mut self, ctx: &egui::Context, path: PathBuf) {
         if let Some(index) = self.docs.iter().position(|doc| doc.path == path) {
             self.active = index;
             return;
         }
-        match Doc::open(&path) {
+        match Doc::open(ctx, &path) {
             Ok(doc) => {
                 self.docs.push(doc);
                 self.active = self.docs.len() - 1;
@@ -200,7 +200,7 @@ impl Pencil {
         let Some(doc) = self.docs.get_mut(self.active) else {
             return;
         };
-        if doc.binary.is_some() {
+        if doc.binary.is_some() || doc.preview.is_some() {
             return;
         }
 
@@ -347,7 +347,7 @@ impl Pencil {
             self.pending.push((Cmd::OpenFolder, false));
         }
         if let Some(path) = picked {
-            self.open_doc(path);
+            self.open_doc(ui.ctx(), path);
         }
     }
 
@@ -372,7 +372,10 @@ impl Pencil {
     fn show_editor(&mut self, ui: &mut egui::Ui) {
         let active = self.active;
         let hl = &self.hl;
-        egui::CentralPanel::default().show(ui, |ui| {
+        let frame = egui::Frame::NONE
+            .fill(hl.background())
+            .inner_margin(egui::Margin::same(6));
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             if let Some(doc) = self.docs.get_mut(active) {
                 editor::show(ui, doc, hl);
             } else {
