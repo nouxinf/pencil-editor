@@ -515,3 +515,52 @@ fn shortcut_of(key: Key, modifiers: egui::Modifiers) -> Shortcut {
         alt: modifiers.alt,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bottom panel must keep its height when frames keep coming. It used
+    /// to grow by 4 px on every frame, because the terminal output was 4 px
+    /// taller than the panel.
+    #[test]
+    fn terminal_panel_keeps_its_height() {
+        let ctx = egui::Context::default();
+        let mut term = Terminal::new(None, &ctx);
+        let mut heights = Vec::new();
+
+        for _ in 0..10 {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                ..Default::default()
+            };
+            raw.events
+                .push(egui::Event::PointerMoved(egui::pos2(500.0, 600.0)));
+
+            let mut height = 0.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                height = egui::Panel::bottom("terminal")
+                    .resizable(true)
+                    .default_size(190.0)
+                    .min_size(60.0)
+                    .show(ui, |ui| {
+                        let _ = term.show(ui, 13.0);
+                    })
+                    .response
+                    .rect
+                    .height();
+            });
+            out.textures_delta.clear();
+            heights.push(height);
+        }
+
+        assert_eq!(heights[0], 190.0, "heights: {heights:?}");
+        assert!(
+            heights.iter().all(|height| *height == heights[0]),
+            "the terminal panel changed size: {heights:?}"
+        );
+    }
+}

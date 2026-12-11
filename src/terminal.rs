@@ -131,7 +131,10 @@ impl Terminal {
         };
 
         let input_height = 24.0;
-        let height = (ui.available_height() - input_height).max(30.0);
+        // Leave room for the input row and the gap above it. Without the gap the
+        // output is 4 px too tall and the panel grows on every frame.
+        let reserved = input_height + ui.spacing().item_spacing.y;
+        let height = (ui.available_height() - reserved).max(30.0);
         egui::ScrollArea::vertical()
             .id_salt("terminal_output")
             .stick_to_bottom(true)
