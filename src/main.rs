@@ -1,0 +1,23 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    let arg = std::env::args().nth(1).map(std::path::PathBuf::from);
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1200.0, 760.0])
+            .with_min_inner_size([480.0, 320.0])
+            .with_title("Pencil"),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Pencil",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::Pencil::new(cc, arg.clone())))),
+    )
+}

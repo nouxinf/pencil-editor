@@ -1,0 +1,65 @@
+# Pencil - project rules
+
+Pencil is a small, fast code editor. It uses Rust and egui (`eframe`).
+
+## Requirements
+
+These rules are mandatory. Add each new requirement the user gives to this list.
+
+1. **Minimal UI.** Keep the UI simple and minimalist. Never add text that is not
+   absolutely necessary to tell the user what a UI element does. Use icons and
+   symbols before words. A label is allowed only when a symbol cannot explain
+   the control.
+2. **Fast and performant.** A keystroke must not wait for disk or syntax work.
+   Cache what is expensive:
+   - Highlighted text layout is cached per document, keyed by a hash of the text.
+   - Folder contents load only when the user opens a folder in the tree.
+   - Only the visible part of long text is painted (egui virtual layout).
+   - The terminal repaints only when new output arrives.
+3. **Cross-platform.** The code must compile for Windows, macOS and Linux. Only
+   Windows builds are verified for now. Do not use platform-specific APIs
+   without a `cfg` branch for the other platforms.
+4. **No AI attribution in commits.** Never add "Generated with ...", co-author
+   trailers, or any other AI attribution to commit messages.
+5. **Commit and push after each feature.** When a feature is finished and it
+   builds, commit it and push it to `origin`.
+
+## Feature list
+
+- Syntax highlighting for every programming and markup language, with
+  "intellisense"-like colours (keywords, types, strings, numbers, comments).
+  Grammars come from Sublime Text definitions via `syntect`, so every language
+  that has a grammar gets highlighting. Extra grammars can be dropped into
+  `<config>/syntaxes/*.sublime-syntax` and are loaded on start.
+- UI like VSCode but far simpler: tab bar on top, file panel on the left,
+  terminal on the bottom, editor in the middle.
+- Image preview for binary image files. Other binary files show a short note
+  instead of raw bytes.
+- Command bar (palette) with a command for every action in the editor.
+- Adjustable keybinds. Any command can be bound to any key combination, and
+  bindings are saved between runs.
+
+## Layout
+
+| File | Purpose |
+| --- | --- |
+| `src/main.rs` | Entry point, window setup |
+| `src/app.rs` | App state, panels, actions |
+| `src/commands.rs` | Command list, titles, default keys |
+| `src/config.rs` | Settings file, shortcuts, paths |
+| `src/editor.rs` | Documents, tabs, text view with line numbers |
+| `src/highlight.rs` | syntect grammars, theme, text layout |
+| `src/filetree.rs` | Lazy file tree |
+| `src/terminal.rs` | Shell process and terminal panel |
+| `src/preview.rs` | Image and binary preview |
+| `src/palette.rs` | Command palette and keybind editor |
+
+## Checks
+
+```sh
+cargo build
+cargo run
+```
+
+Settings live in `%APPDATA%\Pencil\config.json` on Windows and in
+`~/.config/pencil/config.json` on Linux.
