@@ -8,6 +8,7 @@ use crate::{
     editor::{self, Doc},
     filetree::FileTree,
     highlight::Highlighter,
+    palette::Palette,
     terminal::Terminal,
 };
 
@@ -23,6 +24,7 @@ pub struct Pencil {
     /// Command that waits for the user to press its new key combination.
     recording: Option<Cmd>,
     term: Terminal,
+    palette: Palette,
 }
 
 impl Pencil {
@@ -63,6 +65,7 @@ impl Pencil {
             pending: Vec::new(),
             recording: None,
             term,
+            palette: Palette::new(),
         };
         if let Some(path) = start_file {
             app.open_doc(&cc.egui_ctx, path);
@@ -71,6 +74,9 @@ impl Pencil {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
+        if self.palette.open && self.recording.is_none() {
+            return;
+        }
         let pressed = pressed_keys(ctx);
 
         if let Some(cmd) = self.recording {
@@ -155,7 +161,8 @@ impl Pencil {
             }
             Cmd::ClearTerminal => self.term.clear(),
             Cmd::RestartTerminal => self.term.restart(self.files.root(), ctx),
-            Cmd::Palette | Cmd::Keybinds | Cmd::ResetKeybinds => {}
+            Cmd::Palette => self.palette.toggle(),
+            Cmd::Keybinds | Cmd::ResetKeybinds => {}
         }
     }
 
@@ -341,7 +348,7 @@ impl Pencil {
             });
 
         if refresh {
-            self.files.refresh();
+            self.pending.push((Cmd::RefreshTree, false));
         }
         if open_folder {
             self.pending.push((Cmd::OpenFolder, false));
@@ -365,6 +372,12 @@ impl Pencil {
                 commands = self.term.show(ui, font_size);
             });
         for cmd in commands {
+            self.pending.push((cmd, false));
+        }
+    }
+
+    fn show_overlays(&mut self, ctx: &egui::Context) {
+        if let Some(cmd) = self.palette.show(ctx) {
             self.pending.push((cmd, false));
         }
     }
@@ -397,6 +410,7 @@ impl eframe::App for Pencil {
             self.show_files(ui);
         }
         self.show_editor(ui);
+        self.show_overlays(&ctx);
         self.run_pending(&ctx);
     }
 }

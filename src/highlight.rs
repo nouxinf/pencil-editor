@@ -139,6 +139,13 @@ impl Highlighter {
                 Err(_) => job.append(line, 0.0, plain.clone()),
             }
         }
+
+        // The text edit needs a galley with exactly the buffer text.
+        if job.text.len() != text.len() {
+            job.text.clear();
+            job.sections.clear();
+            job.append(text, 0.0, plain);
+        }
         job
     }
 

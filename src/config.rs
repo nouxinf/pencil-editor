@@ -16,15 +16,6 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
-    pub const fn plain(key: Key) -> Self {
-        Self {
-            key,
-            ctrl: false,
-            shift: false,
-            alt: false,
-        }
-    }
-
     pub const fn ctrl(key: Key) -> Self {
         Self {
             key,
@@ -196,15 +187,35 @@ pub fn merge_binds(saved: Vec<(Cmd, Option<Shortcut>)>) -> Vec<(Cmd, Option<Shor
     binds
 }
 
-pub fn lookup(binds: &[(Cmd, Option<Shortcut>)], cmd: Cmd) -> Option<Shortcut> {
-    binds
-        .iter()
-        .find(|(known, _)| *known == cmd)
-        .and_then(|(_, shortcut)| *shortcut)
-}
-
 pub fn bind_command(binds: &mut [(Cmd, Option<Shortcut>)], cmd: Cmd, shortcut: Option<Shortcut>) {
     if let Some(slot) = binds.iter_mut().find(|(known, _)| *known == cmd) {
         slot.1 = shortcut;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_round_trip() {
+        let shortcut = Shortcut::ctrl_shift(Key::P);
+        let text = serde_json::to_string(&shortcut).unwrap();
+        let back: Shortcut = serde_json::from_str(&text).unwrap();
+        assert_eq!(shortcut, back);
+    }
+
+    #[test]
+    fn saved_binds_keep_every_command() {
+        let mut binds = merge_binds(Vec::new());
+        assert_eq!(binds.len(), Cmd::ALL.len());
+
+        bind_command(&mut binds, Cmd::Save, None);
+        let merged = merge_binds(binds);
+        let save = merged
+            .iter()
+            .find(|(cmd, _)| *cmd == Cmd::Save)
+            .and_then(|(_, bind)| *bind);
+        assert!(save.is_none());
     }
 }
