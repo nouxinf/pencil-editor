@@ -1,15 +1,388 @@
-use eframe::egui;
+use std::path::PathBuf;
 
-pub struct Pencil {}
+use eframe::egui::{self, Key};
+
+use crate::{
+    commands::Cmd,
+    config::{self, Config, Shortcut},
+    editor::{self, Doc},
+    filetree::FileTree,
+    highlight::Highlighter,
+};
+
+pub struct Pencil {
+    files: FileTree,
+    docs: Vec<Doc>,
+    active: usize,
+    hl: Highlighter,
+    cfg: Config,
+    binds: Vec<(Cmd, Option<Shortcut>)>,
+    /// Commands to run after the UI pass. `true` means a key press started it.
+    pending: Vec<(Cmd, bool)>,
+    /// Command that waits for the user to press its new key combination.
+    recording: Option<Cmd>,
+}
 
 impl Pencil {
-    pub fn new(_cc: &eframe::CreationContext<'_>, _path: Option<std::path::PathBuf>) -> Self {
-        Self {}
+    pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>) -> Self {
+        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+
+        let cfg = Config::load();
+        let binds = cfg.binds.clone();
+        let hl = Highlighter::new(&cc.egui_ctx, cfg.font_size);
+
+        let mut app = Self {
+            files: FileTree::new(),
+            docs: Vec::new(),
+            active: 0,
+            hl,
+            cfg,
+            binds,
+            pending: Vec::new(),
+            recording: None,
+        };
+
+        match path {
+            Some(path) if path.is_dir() => app.set_root(path),
+            Some(path) => app.open_doc(path),
+            None => {
+                if let Some(root) = app.cfg.last_root.clone() {
+                    if root.is_dir() {
+                        app.set_root(root);
+                    }
+                }
+            }
+        }
+        app
+    }
+
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        let pressed = pressed_keys(ctx);
+
+        if let Some(cmd) = self.recording {
+            if let Some((key, modifiers)) = pressed.into_iter().next() {
+                ctx.input_mut(|input| {
+                    input.consume_key(modifiers, key);
+                });
+                if key == Key::Escape && !modifiers.command {
+                    self.recording = None;
+                } else {
+                    self.assign(cmd, Some(shortcut_of(key, modifiers)));
+                    self.recording = None;
+                }
+            }
+            return;
+        }
+
+        for (key, modifiers) in pressed {
+            let mut matched = None;
+            for (cmd, bind) in &self.binds {
+                if bind.is_some_and(|bind| bind.matches(key, &modifiers)) {
+                    matched = Some(*cmd);
+                    break;
+                }
+            }
+            let Some(cmd) = matched else { continue };
+            if !cmd.is_text_edit() {
+                ctx.input_mut(|input| {
+                    input.consume_key(modifiers, key);
+                });
+            }
+            self.pending.push((cmd, true));
+        }
+    }
+
+    fn assign(&mut self, cmd: Cmd, shortcut: Option<Shortcut>) {
+        config::bind_command(&mut self.binds, cmd, shortcut);
+        self.cfg.binds = self.binds.clone();
+        self.cfg.save();
+    }
+
+    fn run_pending(&mut self, ctx: &egui::Context) {
+        let pending = std::mem::take(&mut self.pending);
+        for (cmd, from_key) in pending {
+            self.run(cmd, from_key, ctx);
+        }
+        if !self.pending.is_empty() {
+            self.run_pending(ctx);
+        }
+    }
+
+    fn run(&mut self, cmd: Cmd, from_key: bool, ctx: &egui::Context) {
+        match cmd {
+            Cmd::OpenFile => self.open_file_dialog(),
+            Cmd::OpenFolder => self.open_folder_dialog(),
+            Cmd::Save => self.save(false),
+            Cmd::SaveAs => self.save(true),
+            Cmd::CloseTab => self.close_active(),
+            Cmd::NextTab => self.rotate_tab(1),
+            Cmd::PrevTab => self.rotate_tab(-1),
+            Cmd::RefreshTree => self.files.refresh(),
+            Cmd::ToggleFilePanel => {
+                self.cfg.show_files = !self.cfg.show_files;
+                self.cfg.save();
+            }
+            Cmd::ZoomIn => self.set_font(ctx, self.cfg.font_size + 1.0),
+            Cmd::ZoomOut => self.set_font(ctx, self.cfg.font_size - 1.0),
+            Cmd::ZoomReset => self.set_font(ctx, 13.0),
+            Cmd::Undo | Cmd::Redo | Cmd::Cut | Cmd::Copy | Cmd::Paste | Cmd::SelectAll => {
+                if !from_key {
+                    self.inject_edit_key(ctx, cmd);
+                }
+            }
+            Cmd::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Cmd::ToggleTerminal
+            | Cmd::FocusTerminal
+            | Cmd::ClearTerminal
+            | Cmd::RestartTerminal
+            | Cmd::Palette
+            | Cmd::Keybinds
+            | Cmd::ResetKeybinds => {}
+        }
+    }
+
+    fn open_file_dialog(&mut self) {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(root) = self.files.root() {
+            dialog = dialog.set_directory(root);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.open_doc(path);
+        }
+    }
+
+    fn open_folder_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+            self.set_root(path);
+        }
+    }
+
+    fn set_root(&mut self, path: PathBuf) {
+        self.files.set_root(path.clone());
+        self.cfg.last_root = Some(path);
+        self.cfg.save();
+    }
+
+    fn open_doc(&mut self, path: PathBuf) {
+        if let Some(index) = self.docs.iter().position(|doc| doc.path == path) {
+            self.active = index;
+            return;
+        }
+        match Doc::open(&path) {
+            Ok(doc) => {
+                self.docs.push(doc);
+                self.active = self.docs.len() - 1;
+            }
+            Err(error) => eprintln!("Pencil: cannot open {}: {error}", path.display()),
+        }
+    }
+
+    fn save(&mut self, save_as: bool) {
+        let Some(doc) = self.docs.get_mut(self.active) else {
+            return;
+        };
+        if doc.binary.is_some() {
+            return;
+        }
+
+        let mut target = doc.path.clone();
+        if save_as {
+            let Some(chosen) = rfd::FileDialog::new().set_file_name(&doc.name).save_file() else {
+                return;
+            };
+            target = chosen;
+        }
+
+        if let Err(error) = doc.write_to(&target) {
+            eprintln!("Pencil: cannot save {}: {error}", target.display());
+            return;
+        }
+        doc.dirty = false;
+        if target != doc.path {
+            doc.name = target
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            doc.path = target;
+            doc.cache = None;
+        }
+    }
+
+    fn set_font(&mut self, ctx: &egui::Context, size: f32) {
+        self.hl.set_font_size(ctx, size);
+        self.cfg.font_size = self.hl.font_size;
+        for doc in &mut self.docs {
+            doc.cache = None;
+        }
+        self.cfg.save();
+    }
+
+    fn inject_edit_key(&self, ctx: &egui::Context, cmd: Cmd) {
+        let key = match cmd {
+            Cmd::Undo => Key::Z,
+            Cmd::Redo => Key::Y,
+            Cmd::Cut => Key::X,
+            Cmd::Copy => Key::C,
+            Cmd::Paste => Key::V,
+            Cmd::SelectAll => Key::A,
+            _ => return,
+        };
+        let modifiers = egui::Modifiers::COMMAND;
+        ctx.input_mut(|input| {
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+        });
+    }
+
+    fn close_active(&mut self) {
+        if self.active < self.docs.len() {
+            self.docs.remove(self.active);
+        }
+        if self.active >= self.docs.len() {
+            self.active = self.docs.len().saturating_sub(1);
+        }
+    }
+
+    fn rotate_tab(&mut self, step: i32) {
+        let count = self.docs.len() as i32;
+        if count == 0 {
+            return;
+        }
+        self.active = (self.active as i32 + step).rem_euclid(count) as usize;
+    }
+
+    fn show_tabs(&mut self, ui: &mut egui::Ui) {
+        if self.docs.is_empty() {
+            return;
+        }
+        let mut activate = None;
+        let mut close = None;
+
+        egui::Panel::top("tabs").exact_size(32.0).show(ui, |ui| {
+            egui::ScrollArea::horizontal()
+                .id_salt("tab_scroll")
+                .show(ui, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        for (index, doc) in self.docs.iter().enumerate() {
+                            let title = if doc.dirty {
+                                format!("● {}", doc.name)
+                            } else {
+                                doc.name.clone()
+                            };
+                            if ui.selectable_label(index == self.active, title).clicked() {
+                                activate = Some(index);
+                            }
+                            if ui.small_button("✕").clicked() {
+                                close = Some(index);
+                            }
+                        }
+                    });
+                });
+        });
+
+        if let Some(index) = close {
+            self.active = index;
+            self.pending.push((Cmd::CloseTab, false));
+        } else if let Some(index) = activate {
+            self.active = index;
+        }
+    }
+
+    fn show_files(&mut self, ui: &mut egui::Ui) {
+        let selection = self.docs.get(self.active).map(|doc| doc.path.clone());
+        let mut open_folder = false;
+        let mut refresh = false;
+        let mut picked = None;
+
+        egui::Panel::left("files")
+            .resizable(true)
+            .default_size(190.0)
+            .min_size(120.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(root) = self.files.root() {
+                        let name = root
+                            .file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                            .unwrap_or_else(|| root.display().to_string());
+                        ui.label(egui::RichText::new(name).strong());
+                        if ui.small_button("⟳").clicked() {
+                            refresh = true;
+                        }
+                    } else if ui.button("Open folder").clicked() {
+                        open_folder = true;
+                    }
+                });
+                picked = self.files.show(ui, selection.as_deref());
+            });
+
+        if refresh {
+            self.files.refresh();
+        }
+        if open_folder {
+            self.pending.push((Cmd::OpenFolder, false));
+        }
+        if let Some(path) = picked {
+            self.open_doc(path);
+        }
+    }
+
+    fn show_editor(&mut self, ui: &mut egui::Ui) {
+        let active = self.active;
+        let hl = &self.hl;
+        egui::CentralPanel::default().show(ui, |ui| {
+            if let Some(doc) = self.docs.get_mut(active) {
+                editor::show(ui, doc, hl);
+            } else {
+                ui.centered_and_justified(|ui| {
+                    ui.weak("Ctrl+O");
+                });
+            }
+        });
     }
 }
 
 impl eframe::App for Pencil {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |_ui| {});
+        let ctx = ui.ctx().clone();
+        self.handle_keys(&ctx);
+        self.show_tabs(ui);
+        if self.cfg.show_files {
+            self.show_files(ui);
+        }
+        self.show_editor(ui);
+        self.run_pending(&ctx);
+    }
+}
+
+fn pressed_keys(ctx: &egui::Context) -> Vec<(Key, egui::Modifiers)> {
+    ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => Some((*key, *modifiers)),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn shortcut_of(key: Key, modifiers: egui::Modifiers) -> Shortcut {
+    Shortcut {
+        key,
+        ctrl: modifiers.command,
+        shift: modifiers.shift,
+        alt: modifiers.alt,
     }
 }
