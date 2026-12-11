@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Key, Vec2};
 
 use crate::{
+    capture::Capture,
     commands::Cmd,
     config::{self, Config, Shortcut},
     editor::{self, Doc},
@@ -27,6 +28,8 @@ pub struct Pencil {
     term: Terminal,
     palette: Palette,
     keybinds_open: bool,
+    /// Set only when `PENCIL_CAPTURE` names a PNG file.
+    capture: Option<Capture>,
 }
 
 impl Pencil {
@@ -69,6 +72,7 @@ impl Pencil {
             term,
             palette: Palette::new(),
             keybinds_open: false,
+            capture: Capture::from_env(),
         };
         if let Some(path) = start_file {
             app.open_doc(&cc.egui_ctx, path);
@@ -392,6 +396,28 @@ impl Pencil {
         }
     }
 
+    /// Put the app in the state asked for by `PENCIL_CAPTURE_SCREEN`.
+    fn apply_capture_screen(&mut self) {
+        let Some(capture) = &self.capture else {
+            return;
+        };
+        if capture.frame() != 1 {
+            return;
+        }
+        let screen = capture.screen;
+
+        if let Some(doc) = self.docs.get_mut(self.active) {
+            if doc.is_editable() {
+                doc.dirty = true;
+            }
+        }
+        match screen {
+            crate::capture::Screen::Editor => {}
+            crate::capture::Screen::Palette => self.palette.toggle(),
+            crate::capture::Screen::Keybinds => self.keybinds_open = true,
+        }
+    }
+
     fn show_overlays(&mut self, ctx: &egui::Context) {
         if let Some(cmd) = self.palette.show(ctx) {
             self.pending.push((cmd, false));
@@ -428,6 +454,10 @@ impl Pencil {
 impl eframe::App for Pencil {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(capture) = &mut self.capture {
+            capture.begin_frame(&ctx);
+        }
+        self.apply_capture_screen();
         self.handle_keys(&ctx);
         self.show_tabs(ui);
         self.show_terminal(ui);

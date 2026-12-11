@@ -16,16 +16,14 @@ pub fn window(
     }
 
     let mut changed = false;
-    let mut close = false;
 
     egui::Window::new("Keybinds")
-        .open(&mut close)
+        .open(open)
         .resizable(true)
-        .default_width(430.0)
+        .default_size([430.0, 690.0])
         .show(ctx, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("keybind_list")
-                .max_height(480.0)
                 .show(ui, |ui| {
                     for (cmd, bind) in binds.iter_mut() {
                         ui.horizontal(|ui| {
@@ -52,8 +50,5 @@ pub fn window(
                 });
         });
 
-    if close {
-        *open = false;
-    }
     changed
 }

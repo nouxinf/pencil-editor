@@ -73,5 +73,17 @@ cargo test
 cargo run
 ```
 
+## Frames for checking the UI
+
+A normal run never touches this. To save one rendered frame and close:
+
+```sh
+PENCIL_CAPTURE=target/capture/editor.png ./target/debug/pencil.exe src/app.rs
+PENCIL_CAPTURE=target/capture/palette.png PENCIL_CAPTURE_SCREEN=palette ./target/debug/pencil.exe src/app.rs
+PENCIL_CAPTURE=target/capture/keybinds.png PENCIL_CAPTURE_SCREEN=keybinds ./target/debug/pencil.exe src/app.rs
+```
+
+Look at the PNG files before you trust a claim about how the UI looks.
+
 Settings live in `%APPDATA%\Pencil\config.json` on Windows and in
 `~/.config/pencil/config.json` on Linux.
