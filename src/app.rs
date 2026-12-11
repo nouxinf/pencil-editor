@@ -8,6 +8,7 @@ use crate::{
     editor::{self, Doc},
     filetree::FileTree,
     highlight::Highlighter,
+    terminal::Terminal,
 };
 
 pub struct Pencil {
@@ -21,6 +22,7 @@ pub struct Pencil {
     pending: Vec<(Cmd, bool)>,
     /// Command that waits for the user to press its new key combination.
     recording: Option<Cmd>,
+    term: Terminal,
 }
 
 impl Pencil {
@@ -31,8 +33,28 @@ impl Pencil {
         let binds = cfg.binds.clone();
         let hl = Highlighter::new(&cc.egui_ctx, cfg.font_size);
 
+        let mut files = FileTree::new();
+        let mut start_file = None;
+        match path {
+            Some(path) if path.is_dir() => files.set_root(path),
+            Some(path) => {
+                if let Some(parent) = path.parent() {
+                    files.set_root(parent.to_path_buf());
+                }
+                start_file = Some(path);
+            }
+            None => {
+                if let Some(root) = cfg.last_root.clone() {
+                    if root.is_dir() {
+                        files.set_root(root);
+                    }
+                }
+            }
+        }
+
+        let term = Terminal::new(files.root(), &cc.egui_ctx);
         let mut app = Self {
-            files: FileTree::new(),
+            files,
             docs: Vec::new(),
             active: 0,
             hl,
@@ -40,18 +62,10 @@ impl Pencil {
             binds,
             pending: Vec::new(),
             recording: None,
+            term,
         };
-
-        match path {
-            Some(path) if path.is_dir() => app.set_root(path),
-            Some(path) => app.open_doc(path),
-            None => {
-                if let Some(root) = app.cfg.last_root.clone() {
-                    if root.is_dir() {
-                        app.set_root(root);
-                    }
-                }
-            }
+        if let Some(path) = start_file {
+            app.open_doc(path);
         }
         app
     }
@@ -111,7 +125,7 @@ impl Pencil {
     fn run(&mut self, cmd: Cmd, from_key: bool, ctx: &egui::Context) {
         match cmd {
             Cmd::OpenFile => self.open_file_dialog(),
-            Cmd::OpenFolder => self.open_folder_dialog(),
+            Cmd::OpenFolder => self.open_folder_dialog(ctx),
             Cmd::Save => self.save(false),
             Cmd::SaveAs => self.save(true),
             Cmd::CloseTab => self.close_active(),
@@ -131,13 +145,17 @@ impl Pencil {
                 }
             }
             Cmd::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Cmd::ToggleTerminal
-            | Cmd::FocusTerminal
-            | Cmd::ClearTerminal
-            | Cmd::RestartTerminal
-            | Cmd::Palette
-            | Cmd::Keybinds
-            | Cmd::ResetKeybinds => {}
+            Cmd::ToggleTerminal => {
+                self.cfg.show_terminal = !self.cfg.show_terminal;
+                self.cfg.save();
+            }
+            Cmd::FocusTerminal => {
+                self.cfg.show_terminal = true;
+                self.term.focus();
+            }
+            Cmd::ClearTerminal => self.term.clear(),
+            Cmd::RestartTerminal => self.term.restart(self.files.root(), ctx),
+            Cmd::Palette | Cmd::Keybinds | Cmd::ResetKeybinds => {}
         }
     }
 
@@ -151,9 +169,10 @@ impl Pencil {
         }
     }
 
-    fn open_folder_dialog(&mut self) {
+    fn open_folder_dialog(&mut self, ctx: &egui::Context) {
         if let Some(path) = rfd::FileDialog::new().pick_folder() {
             self.set_root(path);
+            self.term.restart(self.files.root(), ctx);
         }
     }
 
@@ -332,6 +351,24 @@ impl Pencil {
         }
     }
 
+    fn show_terminal(&mut self, ui: &mut egui::Ui) {
+        if !self.cfg.show_terminal {
+            return;
+        }
+        let font_size = self.hl.font_size;
+        let mut commands = Vec::new();
+        egui::Panel::bottom("terminal")
+            .resizable(true)
+            .default_size(190.0)
+            .min_size(60.0)
+            .show(ui, |ui| {
+                commands = self.term.show(ui, font_size);
+            });
+        for cmd in commands {
+            self.pending.push((cmd, false));
+        }
+    }
+
     fn show_editor(&mut self, ui: &mut egui::Ui) {
         let active = self.active;
         let hl = &self.hl;
@@ -352,6 +389,7 @@ impl eframe::App for Pencil {
         let ctx = ui.ctx().clone();
         self.handle_keys(&ctx);
         self.show_tabs(ui);
+        self.show_terminal(ui);
         if self.cfg.show_files {
             self.show_files(ui);
         }

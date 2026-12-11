@@ -6,6 +6,7 @@ mod config;
 mod editor;
 mod filetree;
 mod highlight;
+mod terminal;
 
 use eframe::egui;
 
