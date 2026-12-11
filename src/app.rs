@@ -8,6 +8,7 @@ use crate::{
     editor::{self, Doc},
     filetree::FileTree,
     highlight::Highlighter,
+    keybinds,
     palette::Palette,
     terminal::Terminal,
 };
@@ -25,6 +26,7 @@ pub struct Pencil {
     recording: Option<Cmd>,
     term: Terminal,
     palette: Palette,
+    keybinds_open: bool,
 }
 
 impl Pencil {
@@ -66,6 +68,7 @@ impl Pencil {
             recording: None,
             term,
             palette: Palette::new(),
+            keybinds_open: false,
         };
         if let Some(path) = start_file {
             app.open_doc(&cc.egui_ctx, path);
@@ -113,6 +116,14 @@ impl Pencil {
     }
 
     fn assign(&mut self, cmd: Cmd, shortcut: Option<Shortcut>) {
+        // One key combination drives one command.
+        if let Some(combo) = shortcut {
+            for (other, bind) in &mut self.binds {
+                if *other != cmd && *bind == Some(combo) {
+                    *bind = None;
+                }
+            }
+        }
         config::bind_command(&mut self.binds, cmd, shortcut);
         self.cfg.binds = self.binds.clone();
         self.cfg.save();
@@ -162,7 +173,12 @@ impl Pencil {
             Cmd::ClearTerminal => self.term.clear(),
             Cmd::RestartTerminal => self.term.restart(self.files.root(), ctx),
             Cmd::Palette => self.palette.toggle(),
-            Cmd::Keybinds | Cmd::ResetKeybinds => {}
+            Cmd::Keybinds => self.keybinds_open = !self.keybinds_open,
+            Cmd::ResetKeybinds => {
+                self.binds = config::merge_binds(Vec::new());
+                self.cfg.binds = self.binds.clone();
+                self.cfg.save();
+            }
         }
     }
 
@@ -379,6 +395,15 @@ impl Pencil {
     fn show_overlays(&mut self, ctx: &egui::Context) {
         if let Some(cmd) = self.palette.show(ctx) {
             self.pending.push((cmd, false));
+        }
+        if keybinds::window(
+            ctx,
+            &mut self.keybinds_open,
+            &mut self.binds,
+            &mut self.recording,
+        ) {
+            self.cfg.binds = self.binds.clone();
+            self.cfg.save();
         }
     }
 
