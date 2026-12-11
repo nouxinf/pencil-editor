@@ -52,12 +52,14 @@ These rules are mandatory. Add each new requirement the user gives to this list.
 | `src/filetree.rs` | Lazy file tree |
 | `src/terminal.rs` | Shell process and terminal panel |
 | `src/preview.rs` | Image and binary preview |
-| `src/palette.rs` | Command palette and keybind editor |
+| `src/palette.rs` | Command bar |
+| `src/keybinds.rs` | Keybind editor window |
 
 ## Checks
 
 ```sh
 cargo build
+cargo test
 cargo run
 ```
 
