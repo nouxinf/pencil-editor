@@ -50,6 +50,14 @@ impl Terminal {
         self.focus = true;
     }
 
+    /// Add output without a shell, for the layout test.
+    #[cfg(test)]
+    pub fn push_output(&self, text: &str) {
+        if let Ok(mut output) = self.output.lock() {
+            output.push_str(text);
+        }
+    }
+
     pub fn clear(&self) {
         if let Ok(mut output) = self.output.lock() {
             output.clear();

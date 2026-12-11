@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Key, Vec2};
 
 use crate::{
-    capture::Capture,
+    capture::{Capture, RectLog},
     commands::Cmd,
     config::{self, Config, Shortcut},
     editor::{self, Doc},
@@ -30,15 +30,28 @@ pub struct Pencil {
     keybinds_open: bool,
     /// Set only when `PENCIL_CAPTURE` names a PNG file.
     capture: Option<Capture>,
+    /// Set only when `PENCIL_RECT_LOG` names a file.
+    rect_log: Option<RectLog>,
+    /// Rect of the terminal panel in the last frame.
+    terminal_rect: egui::Rect,
+    /// Rect of the file panel in the last frame. Read by the layout test.
+    #[cfg(test)]
+    files_rect: egui::Rect,
 }
 
 impl Pencil {
     pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        Self::build(&cc.egui_ctx, path)
+    }
+
+    /// Build the app from a plain egui context, so a test can drive it without
+    /// a window. `new` calls this, and so does the layout test.
+    fn build(ctx: &egui::Context, path: Option<PathBuf>) -> Self {
+        ctx.set_visuals(egui::Visuals::dark());
 
         let cfg = Config::load();
         let binds = cfg.binds.clone();
-        let hl = Highlighter::new(&cc.egui_ctx, cfg.font_size);
+        let hl = Highlighter::new(ctx, cfg.font_size);
 
         let mut files = FileTree::new();
         let mut start_file = None;
@@ -59,7 +72,7 @@ impl Pencil {
             }
         }
 
-        let term = Terminal::new(files.root(), &cc.egui_ctx);
+        let term = Terminal::new(files.root(), ctx);
         let mut app = Self {
             files,
             docs: Vec::new(),
@@ -73,9 +86,13 @@ impl Pencil {
             palette: Palette::new(),
             keybinds_open: false,
             capture: Capture::from_env(),
+            rect_log: RectLog::from_env(),
+            terminal_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            files_rect: egui::Rect::NOTHING,
         };
         if let Some(path) = start_file {
-            app.open_doc(&cc.egui_ctx, path);
+            app.open_doc(ctx, path);
         }
         app
     }
@@ -345,7 +362,7 @@ impl Pencil {
         let mut refresh = false;
         let mut picked = None;
 
-        egui::Panel::left("files")
+        let panel = egui::Panel::left("files")
             .resizable(true)
             .default_size(190.0)
             .min_size(120.0)
@@ -366,6 +383,12 @@ impl Pencil {
                 });
                 picked = self.files.show(ui, selection.as_deref());
             });
+        #[cfg(test)]
+        {
+            self.files_rect = panel.response.rect;
+        }
+        #[cfg(not(test))]
+        let _ = panel;
 
         if refresh {
             self.pending.push((Cmd::RefreshTree, false));
@@ -384,13 +407,14 @@ impl Pencil {
         }
         let font_size = self.hl.font_size;
         let mut commands = Vec::new();
-        egui::Panel::bottom("terminal")
+        let panel = egui::Panel::bottom("terminal")
             .resizable(true)
             .default_size(190.0)
             .min_size(60.0)
             .show(ui, |ui| {
                 commands = self.term.show(ui, font_size);
             });
+        self.terminal_rect = panel.response.rect;
         for cmd in commands {
             self.pending.push((cmd, false));
         }
@@ -453,6 +477,14 @@ impl Pencil {
 
 impl eframe::App for Pencil {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame_ui(ui);
+    }
+}
+
+impl Pencil {
+    /// One frame of the whole editor. `App::ui` calls it, and the layout test
+    /// drives it directly, so the test runs the same panel code as the app.
+    pub fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some(capture) = &mut self.capture {
             capture.begin_frame(&ctx);
@@ -465,6 +497,9 @@ impl eframe::App for Pencil {
             self.show_files(ui);
         }
         self.show_editor(ui);
+        if let Some(log) = &mut self.rect_log {
+            log.note(&ctx, self.terminal_rect);
+        }
         self.show_overlays(&ctx);
         self.run_pending(&ctx);
     }
@@ -520,47 +555,163 @@ fn shortcut_of(key: Key, modifiers: egui::Modifiers) -> Shortcut {
 mod tests {
     use super::*;
 
-    /// The bottom panel must keep its height when frames keep coming. It used
-    /// to grow by 4 px on every frame, because the terminal output was 4 px
-    /// taller than the panel.
-    #[test]
-    fn terminal_panel_keeps_its_height() {
+    const SCREEN: [f32; 2] = [1200.0, 760.0];
+
+    /// The real app, built from a plain egui context. Its shell and its panels
+    /// are the ones the window uses.
+    fn app() -> (egui::Context, Pencil) {
         let ctx = egui::Context::default();
-        let mut term = Terminal::new(None, &ctx);
+        let mut app = Pencil::build(&ctx, Some(PathBuf::from("src/app.rs")));
+        app.cfg.show_terminal = true;
+        app.cfg.show_files = true;
+        (ctx, app)
+    }
+
+    /// Draw one frame of the real app and return the panel rects.
+    fn frame(
+        ctx: &egui::Context,
+        app: &mut Pencil,
+        events: Vec<egui::Event>,
+    ) -> (egui::Rect, egui::Rect) {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(SCREEN[0], SCREEN[1]),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.frame_ui(ui));
+        out.textures_delta.clear();
+        (app.terminal_rect, app.files_rect)
+    }
+
+    fn same_edge(heights: &[f32]) -> bool {
+        heights
+            .iter()
+            .all(|height| (height - heights[0]).abs() < 0.01)
+    }
+
+    /// Move the pointer over the whole window for 130 frames. The terminal must
+    /// keep its top edge and its height, and the file panel its width.
+    #[test]
+    fn moving_the_pointer_does_not_resize_the_terminal() {
+        let (ctx, mut app) = app();
         let mut heights = Vec::new();
+        let mut tops = Vec::new();
+        let mut widths = Vec::new();
 
-        for _ in 0..10 {
-            let mut raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1000.0, 700.0),
-                )),
-                ..Default::default()
-            };
-            raw.events
-                .push(egui::Event::PointerMoved(egui::pos2(500.0, 600.0)));
-
-            let mut height = 0.0;
-            let mut out = ctx.run_ui(raw, |ui| {
-                height = egui::Panel::bottom("terminal")
-                    .resizable(true)
-                    .default_size(190.0)
-                    .min_size(60.0)
-                    .show(ui, |ui| {
-                        let _ = term.show(ui, 13.0);
-                    })
-                    .response
-                    .rect
-                    .height();
-            });
-            out.textures_delta.clear();
-            heights.push(height);
+        for index in 0..130 {
+            let x = 20.0 + (index as f32 * 137.0) % (SCREEN[0] - 40.0);
+            let y = 20.0 + (index as f32 * 211.0) % (SCREEN[1] - 40.0);
+            let (terminal, files) = frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(egui::pos2(x, y))],
+            );
+            heights.push(terminal.height());
+            tops.push(terminal.top());
+            widths.push(files.width());
         }
 
-        assert_eq!(heights[0], 190.0, "heights: {heights:?}");
-        assert!(
-            heights.iter().all(|height| *height == heights[0]),
-            "the terminal panel changed size: {heights:?}"
+        println!("terminal heights: {heights:?}");
+        println!("terminal tops: {tops:?}");
+        println!("file panel widths: {widths:?}");
+
+        assert!(same_edge(&heights), "terminal height changed: {heights:?}");
+        assert!(same_edge(&tops), "terminal top edge moved: {tops:?}");
+        assert!(same_edge(&widths), "file panel width changed: {widths:?}");
+    }
+
+    /// A real drag on the panel edge must resize it, and the new size must hold.
+    #[test]
+    fn dragging_the_terminal_edge_resizes_and_holds() {
+        let (ctx, mut app) = app();
+        let (start, _) = frame(&ctx, &mut app, vec![]);
+        let handle = egui::pos2(600.0, start.top());
+
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(handle)]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: handle,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            }],
         );
+        for step in 1..=8 {
+            let y = handle.y - step as f32 * 10.0;
+            frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(egui::pos2(handle.x, y))],
+            );
+        }
+        let end = egui::pos2(handle.x, handle.y - 80.0);
+        let (dragged, __) = frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+
+        let mut heights = Vec::new();
+        for _ in 0..20 {
+            let (terminal, _) = frame(&ctx, &mut app, vec![]);
+            heights.push(terminal.height());
+        }
+
+        println!(
+            "terminal height {} before the drag, {} after, then {heights:?}",
+            start.height(),
+            dragged.height()
+        );
+
+        assert!(
+            dragged.height() > start.height() + 30.0,
+            "the drag did not resize the panel: {} then {}",
+            start.height(),
+            dragged.height()
+        );
+        assert!(same_edge(&heights), "the new size did not hold: {heights:?}");
+        assert!((heights[0] - dragged.height()).abs() < 0.01);
+    }
+
+    /// A burst of output must scroll inside the panel, not push it up.
+    #[test]
+    fn long_output_scrolls_inside_the_terminal() {
+        let (ctx, mut app) = app();
+        let (start, _) = frame(&ctx, &mut app, vec![]);
+
+        let mut burst = String::new();
+        for index in 0..3000 {
+            burst.push_str(&format!("line {index} of terminal output\n"));
+        }
+        app.term.push_output(&burst);
+
+        let mut heights = Vec::new();
+        for _ in 0..30 {
+            let (terminal, _) = frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(egui::pos2(600.0, 740.0))],
+            );
+            heights.push(terminal.height());
+        }
+
+        println!(
+            "terminal height {} before {:.0} kB of output, then {heights:?}",
+            start.height(),
+            burst.len() as f32 / 1000.0
+        );
+
+        assert!(same_edge(&heights), "output changed the panel height: {heights:?}");
+        assert!((heights[0] - start.height()).abs() < 0.01);
     }
 }

@@ -102,5 +102,16 @@ program, because a debug program does not start.
 
 Look at the PNG files before you trust a claim about how the UI looks.
 
+To watch the layout over many frames of the real window, write the terminal
+panel rect of each frame to a file:
+
+```sh
+PENCIL_RECT_LOG=target/capture/rects.txt PENCIL_RECT_FRAMES=150 ./target/release/pencil.exe src/app.rs
+```
+
+The window closes after the last frame. Each line is: frame, left, top, width,
+height. Every line must show the same top and height unless the user drags the
+panel edge.
+
 Settings live in `%APPDATA%\Pencil\config.json` on Windows and in
 `~/.config/pencil/config.json` on Linux.
