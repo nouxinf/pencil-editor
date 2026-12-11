@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use eframe::egui::{self, Key};
+use eframe::egui::{self, Key, Vec2};
 
 use crate::{
     commands::Cmd,
@@ -223,7 +223,7 @@ impl Pencil {
         let Some(doc) = self.docs.get_mut(self.active) else {
             return;
         };
-        if doc.binary.is_some() || doc.preview.is_some() {
+        if !doc.is_editable() {
             return;
         }
 
@@ -312,14 +312,14 @@ impl Pencil {
                     ui.horizontal_centered(|ui| {
                         for (index, doc) in self.docs.iter().enumerate() {
                             let title = if doc.dirty {
-                                format!("● {}", doc.name)
+                                format!("{} (unsaved)", doc.name)
                             } else {
                                 doc.name.clone()
                             };
                             if ui.selectable_label(index == self.active, title).clicked() {
                                 activate = Some(index);
                             }
-                            if ui.small_button("✕").clicked() {
+                            if close_icon(ui).clicked() {
                                 close = Some(index);
                             }
                         }
@@ -353,7 +353,7 @@ impl Pencil {
                             .map(|name| name.to_string_lossy().to_string())
                             .unwrap_or_else(|| root.display().to_string());
                         ui.label(egui::RichText::new(name).strong());
-                        if ui.small_button("⟳").clicked() {
+                        if ui.small_button("Refresh").clicked() {
                             refresh = true;
                         }
                     } else if ui.button("Open folder").clicked() {
@@ -438,6 +438,25 @@ impl eframe::App for Pencil {
         self.show_overlays(&ctx);
         self.run_pending(&ctx);
     }
+}
+
+/// A small cross drawn with two lines. It is a shape, not a character.
+fn close_icon(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if response.hovered() {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        let stroke = egui::Stroke::new(1.5, color);
+        let inner = rect.shrink(4.0);
+        ui.painter()
+            .line_segment([inner.left_top(), inner.right_bottom()], stroke);
+        ui.painter()
+            .line_segment([inner.right_top(), inner.left_bottom()], stroke);
+    }
+    response
 }
 
 fn pressed_keys(ctx: &egui::Context) -> Vec<(Key, egui::Modifiers)> {

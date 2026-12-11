@@ -1,6 +1,7 @@
 //! Documents and the text view with a line number gutter.
 
 use std::{
+    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -12,16 +13,29 @@ use crate::{
     preview::{self, Preview},
 };
 
+/// Files up to this size open as editable text.
+pub const MAX_EDIT_BYTES: u64 = 2_000_000;
+/// Bytes read from a file that is too big to edit.
+const HEAD_BYTES: u64 = 64_000;
+/// Lines shown for a file that is too big to edit.
+const PREVIEW_LINES: usize = 500;
+
+pub enum View {
+    Text,
+    Image(Preview),
+    Binary { size: u64 },
+    /// A file that is too big to edit. Only the start is kept.
+    Large { head: String, size: u64 },
+}
+
 pub struct Doc {
     pub path: PathBuf,
     pub name: String,
     pub text: String,
     pub dirty: bool,
-    /// Set for files that are not text: the file size in bytes.
-    pub binary: Option<u64>,
-    /// Set for image files.
-    pub preview: Option<Preview>,
+    pub view: View,
     pub cache: Option<(u64, Arc<egui::Galley>)>,
+    line_count: usize,
     line_ending: &'static str,
 }
 
@@ -32,43 +46,57 @@ impl Doc {
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| path.display().to_string());
 
+        let mut doc = Self {
+            path: path.to_path_buf(),
+            name,
+            text: String::new(),
+            dirty: false,
+            view: View::Text,
+            cache: None,
+            line_count: 1,
+            line_ending: "\n",
+        };
+
+        let size = std::fs::metadata(path)?.len();
+
         if preview::is_image(path) {
-            return Ok(Self {
-                path: path.to_path_buf(),
-                name,
-                text: String::new(),
-                dirty: false,
-                binary: None,
-                preview: Some(preview::load(ctx, path)),
-                cache: None,
-                line_ending: "\n",
-            });
+            doc.view = View::Image(preview::load(ctx, path));
+            return Ok(doc);
+        }
+
+        if size > MAX_EDIT_BYTES {
+            let head = read_head(path, HEAD_BYTES)?;
+            if head.contains(&0) {
+                doc.view = View::Binary { size };
+            } else {
+                let text = String::from_utf8_lossy(&head);
+                doc.view = View::Large {
+                    head: head_lines(&text, PREVIEW_LINES),
+                    size,
+                };
+            }
+            return Ok(doc);
         }
 
         let bytes = std::fs::read(path)?;
-
-        let mut line_ending = "\n";
-        let mut text = String::new();
-        let mut binary = None;
         match String::from_utf8(bytes) {
             Ok(content) if !is_binary(content.as_bytes()) => {
-                line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
-                text = content.replace("\r\n", "\n");
+                doc.line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
+                doc.text = content.replace("\r\n", "\n");
+                doc.line_count = count_lines(&doc.text);
             }
-            Ok(content) => binary = Some(content.len() as u64),
-            Err(error) => binary = Some(error.as_bytes().len() as u64),
+            Ok(content) => doc.view = View::Binary {
+                size: content.len() as u64,
+            },
+            Err(error) => doc.view = View::Binary {
+                size: error.as_bytes().len() as u64,
+            },
         }
+        Ok(doc)
+    }
 
-        Ok(Self {
-            path: path.to_path_buf(),
-            name,
-            text,
-            dirty: false,
-            binary,
-            preview: None,
-            cache: None,
-            line_ending,
-        })
+    pub fn is_editable(&self) -> bool {
+        matches!(self.view, View::Text)
     }
 
     pub fn write_to(&self, path: &Path) -> std::io::Result<()> {
@@ -79,7 +107,22 @@ impl Doc {
         };
         std::fs::write(path, text)
     }
+}
 
+fn read_head(path: &Path, bytes: u64) -> std::io::Result<Vec<u8>> {
+    let file = std::fs::File::open(path)?;
+    let mut buffer = Vec::new();
+    file.take(bytes).read_to_end(&mut buffer)?;
+    Ok(buffer)
+}
+
+fn head_lines(text: &str, max_lines: usize) -> String {
+    let mut head = String::new();
+    for line in text.lines().take(max_lines) {
+        head.push_str(line);
+        head.push('\n');
+    }
+    head
 }
 
 fn is_binary(bytes: &[u8]) -> bool {
@@ -87,22 +130,51 @@ fn is_binary(bytes: &[u8]) -> bool {
     head.contains(&0)
 }
 
-pub fn show(ui: &mut egui::Ui, doc: &mut Doc, hl: &Highlighter) {
-    if let Some(preview) = &doc.preview {
-        preview::show(ui, preview);
-        return;
+fn count_lines(text: &str) -> usize {
+    let mut count = text.lines().count();
+    if text.ends_with('\n') {
+        count += 1;
     }
-    if let Some(size) = doc.binary {
-        ui.centered_and_justified(|ui| {
-            ui.weak(format!("Binary file, {} bytes", size));
-        });
-        return;
+    count.max(1)
+}
+
+fn size_text(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    let size = bytes as f64;
+    if size >= MB {
+        format!("{:.1} MB", size / MB)
+    } else if size >= KB {
+        format!("{:.0} KB", size / KB)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+pub fn show(ui: &mut egui::Ui, doc: &mut Doc, hl: &Highlighter) {
+    match &doc.view {
+        View::Image(preview) => {
+            preview::show(ui, preview);
+            return;
+        }
+        View::Binary { size } => {
+            let size = *size;
+            ui.centered_and_justified(|ui| {
+                ui.weak(format!("Binary file, {}", size_text(size)));
+            });
+            return;
+        }
+        View::Large { head, size } => {
+            show_large(ui, head, *size, hl);
+            return;
+        }
+        View::Text => {}
     }
 
     let char_width = ui
         .ctx()
         .fonts_mut(|fonts| fonts.glyph_width(&hl.font_id(), '0'));
-    let digits = doc.text.lines().count().max(1).to_string().len();
+    let digits = doc.line_count.max(1).to_string().len();
     let gutter_width = char_width * digits as f32 + 12.0;
 
     let Doc {
@@ -110,6 +182,7 @@ pub fn show(ui: &mut egui::Ui, doc: &mut Doc, hl: &Highlighter) {
         path,
         cache,
         dirty,
+        line_count,
         ..
     } = doc;
     let path = path.clone();
@@ -163,7 +236,31 @@ pub fn show(ui: &mut egui::Ui, doc: &mut Doc, hl: &Highlighter) {
 
     if changed {
         *dirty = true;
+        *line_count = count_lines(text);
     }
+}
+
+fn show_large(ui: &mut egui::Ui, head: &str, size: u64, hl: &Highlighter) {
+    ui.label(
+        egui::RichText::new(format!(
+            "Large file, {}, read only. Showing the start.",
+            size_text(size)
+        ))
+        .weak(),
+    );
+    egui::ScrollArea::both()
+        .id_salt("large_preview")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(head)
+                        .monospace()
+                        .size(hl.font_size),
+                )
+                .selectable(true),
+            );
+        });
 }
 
 fn paint_gutter(
@@ -205,4 +302,52 @@ pub fn hash_text(text: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_lines_with_trailing_newline() {
+        assert_eq!(count_lines(""), 1);
+        assert_eq!(count_lines("a"), 1);
+        assert_eq!(count_lines("a\nb"), 2);
+        assert_eq!(count_lines("a\nb\n"), 3);
+    }
+
+    #[test]
+    fn small_file_is_editable() {
+        let path = std::env::temp_dir().join("pencil_small_test.txt");
+        std::fs::write(&path, "fn main() {\n}\n").unwrap();
+
+        let ctx = egui::Context::default();
+        let doc = Doc::open(&ctx, &path).unwrap();
+        assert!(doc.is_editable());
+        assert!(doc.text.contains("fn main()"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn big_file_opens_read_only() {
+        let path = std::env::temp_dir().join("pencil_big_test.txt");
+        let mut text = String::new();
+        for _ in 0..500_000 {
+            text.push_str("a line of text\n");
+        }
+        std::fs::write(&path, &text).unwrap();
+
+        let ctx = egui::Context::default();
+        let doc = Doc::open(&ctx, &path).unwrap();
+        assert!(!doc.is_editable());
+        assert!(doc.text.is_empty());
+        match &doc.view {
+            View::Large { head, size } => {
+                assert!(*size > MAX_EDIT_BYTES);
+                assert!(head.lines().count() <= PREVIEW_LINES);
+            }
+            _ => panic!("expected a large file view"),
+        }
+        let _ = std::fs::remove_file(&path);
+    }
 }

@@ -36,13 +36,13 @@ pub fn window(
                                 } else {
                                     match bind {
                                         Some(shortcut) => shortcut.label(),
-                                        None => "—".to_owned(),
+                                        None => "None".to_owned(),
                                     }
                                 };
                                 if ui.button(label).clicked() {
                                     *recording = Some(*cmd);
                                 }
-                                if bind.is_some() && ui.small_button("✕").clicked() {
+                                if bind.is_some() && ui.small_button("Remove").clicked() {
                                     *bind = None;
                                     changed = true;
                                 }

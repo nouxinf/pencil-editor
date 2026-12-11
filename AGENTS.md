@@ -16,6 +16,8 @@ These rules are mandatory. Add each new requirement the user gives to this list.
    - Folder contents load only when the user opens a folder in the tree.
    - Only the visible part of long text is painted (egui virtual layout).
    - The terminal repaints only when new output arrives.
+   - A file above 2 MB opens read only and shows only its first 500 lines, read
+     with a size limit. The line count is cached, not recounted on each frame.
 3. **Cross-platform.** The code must compile for Windows, macOS and Linux. Only
    Windows builds are verified for now. Do not use platform-specific APIs
    without a `cfg` branch for the other platforms.
@@ -23,6 +25,13 @@ These rules are mandatory. Add each new requirement the user gives to this list.
    trailers, or any other AI attribution to commit messages.
 5. **Commit and push after each feature.** When a feature is finished and it
    builds, commit it and push it to `origin`.
+6. **No special characters as icons.** Never put a character such as a cross,
+   an arrow or a dot in the UI to stand for an icon. Use a plain word, or draw
+   the icon as a shape with the painter. Plain text must always explain itself.
+7. **Big files must not freeze the app.** A file bigger than 2 MB opens read
+   only, with the start of the file shown, so a huge file never blocks typing.
+   Highlighting stops at 1.5 MB. Never read a big file into memory when only a
+   preview is needed.
 
 ## Feature list
 
@@ -36,6 +45,7 @@ These rules are mandatory. Add each new requirement the user gives to this list.
 - Image preview for binary image files. Other binary files show a short note
   instead of raw bytes.
 - Command bar (palette) with a command for every action in the editor.
+- Big files: anything above 2 MB opens read only with a preview of the start.
 - Adjustable keybinds. Any command can be bound to any key combination, and
   bindings are saved between runs.
 

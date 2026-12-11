@@ -51,7 +51,6 @@ impl Palette {
             .show(ctx, |ui| {
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(">")
                         .desired_width(f32::INFINITY),
                 );
                 if self.focus {
