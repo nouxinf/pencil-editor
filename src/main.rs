@@ -15,6 +15,11 @@ mod terminal;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    if cfg!(debug_assertions) {
+        eprintln!("Pencil: this is a debug build. Run the release build: cargo run --release");
+        std::process::exit(1);
+    }
+
     let arg = std::env::args().nth(1).map(std::path::PathBuf::from);
 
     let options = eframe::NativeOptions {

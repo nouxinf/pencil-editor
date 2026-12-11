@@ -30,11 +30,15 @@ These rules are mandatory. Add each new requirement the user gives to this list.
    the icon as a shape with the painter. Plain text must always explain itself.
 7. **Big files must not freeze the app.** A file bigger than 2 MB opens read
    only, with the start of the file shown, so a huge file never blocks typing.
-      Highlighting stops at 1.5 MB. Never read a big file into memory when only
+   Highlighting stops at 1.5 MB. Never read a big file into memory when only
    a preview is needed.
 8. **Rebuild the Windows version after every feature.** Run
    `cargo build --release` when a feature is finished, before the commit. The
    Windows program is `target\release\pencil.exe`.
+9. **Release build only.** Every build, run and frame capture uses the release
+   program. Pass `--release` to every cargo command that builds or starts
+   Pencil. A debug build prints a short note and exits, so a debug program can
+   never be the one that runs.
 
 
 ## Feature list
@@ -72,24 +76,29 @@ These rules are mandatory. Add each new requirement the user gives to this list.
 ## Checks
 
 ```sh
-cargo build
 cargo test
 cargo build --release
-cargo run
+cargo run --release
 ```
 
-Run the release build after each feature. It must finish with no warnings and
-no errors.
+Always pass `--release`. A plain `cargo build` or `cargo run` makes and starts a
+debug program, which stops at once with a note, so it is never useful.
+The release build must finish with no warnings and no errors. There is no CI
+file and no build script in this repo: cargo is the only build path, and
+`target\release\pencil.exe` is the only program.
 
 ## Frames for checking the UI
 
 A normal run never touches this. To save one rendered frame and close:
 
 ```sh
-PENCIL_CAPTURE=target/capture/editor.png ./target/debug/pencil.exe src/app.rs
-PENCIL_CAPTURE=target/capture/palette.png PENCIL_CAPTURE_SCREEN=palette ./target/debug/pencil.exe src/app.rs
-PENCIL_CAPTURE=target/capture/keybinds.png PENCIL_CAPTURE_SCREEN=keybinds ./target/debug/pencil.exe src/app.rs
+PENCIL_CAPTURE=target/capture/editor.png ./target/release/pencil.exe src/app.rs
+PENCIL_CAPTURE=target/capture/palette.png PENCIL_CAPTURE_SCREEN=palette ./target/release/pencil.exe src/app.rs
+PENCIL_CAPTURE=target/capture/keybinds.png PENCIL_CAPTURE_SCREEN=keybinds ./target/release/pencil.exe src/app.rs
 ```
+
+Build first with `cargo build --release`. The capture needs the release
+program, because a debug program does not start.
 
 Look at the PNG files before you trust a claim about how the UI looks.
 
